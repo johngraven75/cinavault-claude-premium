@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 use tauri::State;
 
+#[allow(dead_code)] // Retained: provider allow-list for the guard wrappers.
 const IMPLEMENTED_PROVIDERS: &[&str] = &[
     "tmdb",
     "omdb",
@@ -86,6 +87,7 @@ fn normalize_provider_key(provider: &str) -> String {
     }
 }
 
+#[allow(dead_code)] // Retained: guard wrapper; the live path calls metadata_ext directly.
 fn ensure_implemented(provider: &str) -> Result<String, String> {
     let normalized = normalize_provider_key(provider);
     IMPLEMENTED_PROVIDERS
@@ -266,16 +268,19 @@ fn changed_fields(update: &UpdateData) -> usize {
     [update.title.is_some(), update.overview.is_some(), update.poster_path.is_some(), update.year.is_some(), update.rating.is_some(), update.genre.is_some(), update.tmdb_id.is_some(), update.imdb_id.is_some(), update.media_type.is_some()].into_iter().filter(|value| *value).count()
 }
 
+#[allow(dead_code)] // Retained: guard wrapper; the live path calls metadata_ext directly.
 #[tauri::command]
 pub fn get_metadata_providers() -> Vec<MetadataProvider> {
     metadata_ext::get_metadata_providers().into_iter().filter(|provider| IMPLEMENTED_PROVIDERS.contains(&provider.key.as_str())).collect()
 }
 
+#[allow(dead_code)] // Retained: guard wrapper; the live path calls metadata_ext directly.
 #[tauri::command]
 pub async fn fetch_metadata(provider: String, query: String, api_key: Option<String>) -> Result<serde_json::Value, String> {
     metadata_ext::fetch_metadata(ensure_implemented(&provider)?, query, api_key).await
 }
 
+#[allow(dead_code)] // Retained: guard wrapper; the live path calls metadata_ext directly.
 #[tauri::command]
 pub async fn search_metadata(provider: String, query: String, media_type: Option<String>, api_key: Option<String>) -> Result<serde_json::Value, String> {
     metadata_ext::search_metadata(ensure_implemented(&provider)?, query, media_type, api_key).await
@@ -351,14 +356,18 @@ pub async fn check_media_item_metadata(state: State<'_, AppState>, id: i64) -> R
     Ok(serde_json::json!({ "type": "single_item_metadata_check", "status": if count > 0 { "success" } else if matches.is_empty() { "no_match" } else { "no_changes" }, "item_id": id, "metadata_updated": count > 0, "metadata_fields_updated": count, "providers_matched": providers, "provider_errors": errors, "elapsed_ms": started.elapsed().as_millis(), "adult_providers_skipped": if adult { adult_skipped } else { None }, "message": if count > 0 { format!("Metadata and artwork updated from {} matching provider(s)", matches.len()) } else { "Metadata check completed without new fields".to_string() }, "updated_item": updated }))
 }
 
+#[allow(dead_code)] // Retained: guard wrapper; the live path calls metadata_ext directly.
 #[tauri::command]
 pub fn get_provider_status(state: State<AppState>) -> Result<serde_json::Value, String> { metadata_ext::get_provider_status(state) }
 
+#[allow(dead_code)] // Retained: guard wrapper; the live path calls metadata_ext directly.
 #[tauri::command]
 pub async fn test_api_key(provider: String, api_key: String) -> Result<serde_json::Value, String> { metadata_ext::test_api_key(ensure_implemented(&provider)?, api_key).await }
 
+#[allow(dead_code)] // Retained: guard wrapper; the live path calls metadata_ext directly.
 #[tauri::command]
 pub fn set_api_key(state: State<AppState>, provider: String, api_key: String) -> Result<(), String> { metadata_ext::set_api_key(state, ensure_implemented(&provider)?, api_key) }
 
+#[allow(dead_code)] // Retained: guard wrapper; the live path calls metadata_ext directly.
 #[tauri::command]
 pub fn get_api_keys(state: State<AppState>) -> Result<serde_json::Value, String> { metadata_ext::get_api_keys(state) }

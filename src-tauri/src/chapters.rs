@@ -34,7 +34,7 @@ pub async fn generate_chapter_thumbs(
     let interval = interval_secs.unwrap_or(300); // 5 minutes default
 
     // Get video duration first
-    let ffprobe_out = command_output(Command::new("ffprobe").args(&[
+    let ffprobe_out = command_output(Command::new("ffprobe").args([
         "-v",
         "error",
         "-show_entries",
@@ -72,7 +72,7 @@ pub async fn generate_chapter_thumbs(
         let out_path = format!("{}/chapter_{:04}.jpg", out_dir, idx);
         let timestamp = format!("{:.2}", t);
 
-        let result = command_output(Command::new(&ffmpeg).args(&[
+        let result = command_output(Command::new(&ffmpeg).args([
             "-ss", &timestamp, "-i", &file_path, "-vframes", "1", "-q:v", "3", "-y", &out_path,
         ]));
 

@@ -99,6 +99,7 @@ fn official_engine(_path: &std::path::Path) -> bool {
     false
 }
 
+#[allow(dead_code)] // Retained: WireGuard verification helper.
 #[cfg(target_os = "windows")]
 fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
@@ -106,11 +107,13 @@ fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
+#[allow(dead_code)] // Retained: WireGuard verification helper.
 #[cfg(not(target_os = "windows"))]
 fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     Command::new(program)
 }
 
+#[allow(dead_code)] // Retained: WireGuard verification helper.
 fn tunnel_service_name(profile_name: &str) -> String {
     format!("WireGuardTunnel${profile_name}")
 }
@@ -136,6 +139,7 @@ fn service_is_running(profile_name: &str) -> bool {
     }
 }
 
+#[allow(dead_code)] // Retained: WireGuard verification helper.
 #[cfg(target_os = "windows")]
 fn handshake_is_verified(executable: &std::path::Path, profile: &str) -> bool {
     hidden_command(executable)
@@ -147,11 +151,13 @@ fn handshake_is_verified(executable: &std::path::Path, profile: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[allow(dead_code)] // Retained: WireGuard verification helper.
 #[cfg(not(target_os = "windows"))]
 fn handshake_is_verified(_executable: &std::path::Path, _profile: &str) -> bool {
     false
 }
 
+#[allow(dead_code)] // Retained: WireGuard verification helper.
 fn log_confirms_handshake(log: &str, profile: &str) -> bool {
     let log = log.to_ascii_lowercase();
     log.contains(&profile.to_ascii_lowercase())
