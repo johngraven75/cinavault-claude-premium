@@ -84,7 +84,7 @@ test("beacon labels cover every status", () => {
 test("holographic styles animate only compositor-friendly properties and honour reduced motion", () => {
   const css = read("src/styles/holo-cinema.css");
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
-  const keyframes = css.match(/@keyframes [\s\S]*?\n}\n/g) ?? [];
+  const keyframes = css.match(/@keyframes [\s\S]*?\r?\n}\r?\n/g) ?? [];
   assert.ok(keyframes.length >= 8, "expected the holo keyframes");
   for (const block of keyframes) {
     const props = [...block.matchAll(/^\s*([a-z-]+):/gm)].map((match) => match[1]);
