@@ -5,12 +5,67 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use tauri::State;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceKind {
     StandardVideo,
     AdultVideo,
+}
+
+// Title normalizers run once per library item (and again per query
+// candidate) during enrichment, and each one used to compile its regexes
+// from scratch with `Regex::new` on every call — compilation, not matching,
+// dominated the cost. Compile each pattern once and reuse it. (The one
+// dynamic pattern, the per-year `\b<year>\b` removal in
+// `normalize_filename_title`, still compiles per call: the year differs
+// per item, so it cannot be a static.)
+fn bracketed_release_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\[[^\]]*\]|\([^\)]*(1080p|720p|2160p|x264|x265|hevc|aac|web[- ]?dl|bluray)[^\)]*\)")
+            .expect("release group regex should compile")
+    })
+}
+
+fn year_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\b(19\d{2}|20\d{2})\b").expect("year regex should compile"))
+}
+
+fn release_token_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(480p|576p|720p|1080p|1440p|2160p|4k|8k|x264|x265|h264|h265|hevc|avc|aac|ac3|dts|ddp5?|atmos|web\s?dl|webrip|bluray|brrip|dvdrip|hdrip|proper|repack|extended|remux|yts|rarbg|eztv|group)\b")
+            .expect("release token regex should compile")
+    })
+}
+
+fn whitespace_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\s+").expect("space regex should compile"))
+}
+
+fn timestamp_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^\d{8,14}$").expect("timestamp regex should compile"))
+}
+
+fn quality_marker_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(480p|720p|1080p|2160p|x264|x265|webrip|bluray)\b")
+            .expect("quality marker regex should compile")
+    })
+}
+
+fn canonical_release_token_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(480p|576p|720p|1080p|1440p|2160p|4k|8k|x264|x265|h264|h265|hevc|avc|aac|ac3|dts|web\s?dl|webrip|bluray|brrip|dvdrip|hdrip|proper|repack|extended|remux|group)\b")
+            .expect("release token regex should compile")
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,24 +223,15 @@ pub fn normalize_filename_title(filename: &str) -> String {
 
     let mut text = stem.replace(['.', '_'], " ");
     text = text.replace('-', " ");
-    text = Regex::new(
-        r"(?i)\[[^\]]*\]|\([^\)]*(1080p|720p|2160p|x264|x265|hevc|aac|web[- ]?dl|bluray)[^\)]*\)",
-    )
-    .expect("release group regex should compile")
-    .replace_all(&text, " ")
-    .to_string();
+    text = bracketed_release_regex()
+        .replace_all(&text, " ")
+        .to_string();
 
-    let year = Regex::new(r"\b(19\d{2}|20\d{2})\b")
-        .expect("year regex should compile")
+    let year = year_regex()
         .captures(&text)
         .and_then(|captures| captures.get(1).map(|year| year.as_str().to_string()));
 
-    text = Regex::new(
-        r"(?i)\b(480p|576p|720p|1080p|1440p|2160p|4k|8k|x264|x265|h264|h265|hevc|avc|aac|ac3|dts|ddp5?|atmos|web\s?dl|webrip|bluray|brrip|dvdrip|hdrip|proper|repack|extended|remux|yts|rarbg|eztv|group)\b",
-    )
-    .expect("release token regex should compile")
-    .replace_all(&text, " ")
-    .to_string();
+    text = release_token_regex().replace_all(&text, " ").to_string();
 
     if let Some(ref year) = year {
         text = Regex::new(&format!(r"\b{}\b", regex::escape(year)))
@@ -194,8 +240,7 @@ pub fn normalize_filename_title(filename: &str) -> String {
             .to_string();
     }
 
-    text = Regex::new(r"\s+")
-        .expect("space regex should compile")
+    text = whitespace_regex()
         .replace_all(text.trim(), " ")
         .trim_matches(|c: char| c == '-' || c == '.' || c.is_whitespace())
         .to_string();
@@ -691,19 +736,30 @@ async fn resolve_provider_match(
         let mut matches = Vec::new();
         match source_kind {
             SourceKind::AdultVideo => {
-                if let Some(key) = provider_keys.get("tpdb") {
-                    match fetch_tpdb_metadata(client, key, query).await {
+                // TPDB and StashDB are independent: query them concurrently
+                // (the single-item path in metadata_guard.rs already does
+                // this with tokio::join!); sequential calls doubled the
+                // per-query latency for every adult item in the run.
+                let (tpdb, stashdb) = tokio::join!(
+                    async {
+                        match provider_keys.get("tpdb") {
+                            Some(key) => fetch_tpdb_metadata(client, key, query).await,
+                            None => Ok(None),
+                        }
+                    },
+                    async {
+                        match provider_keys.get("stashdb") {
+                            Some(key) => fetch_stashdb_metadata(client, key, query).await,
+                            None => Ok(None),
+                        }
+                    },
+                );
+                for (name, result) in [("tpdb", tpdb), ("stashdb", stashdb)] {
+                    match result {
                         Ok(Some(result)) => matches.push(result),
                         Ok(None) => {}
-                        Err(err) => provider_errors.push(format!("tpdb/{query}: {err}")),
+                        Err(err) => provider_errors.push(format!("{name}/{query}: {err}")),
                     }
-                }
-                if let Some(key) = provider_keys.get("stashdb") {
-                    match fetch_stashdb_metadata(client, key, query).await {
-                        Ok(Some(result)) => matches.push(result),
-                        Ok(None) => {}
-                        Err(err) => provider_errors.push(format!("stashdb/{query}: {err}")),
-                }
                 }
             }
             SourceKind::StandardVideo => {
@@ -801,18 +857,29 @@ async fn fetch_standard_metadata(
     provider_errors: &mut Vec<String>,
     matches: &mut Vec<ProviderMatch>,
 ) {
-    if let Some(key) = provider_keys.get("tmdb") {
-        match fetch_tmdb_metadata(client, key, query).await {
+    // TMDb and OMDb are independent: query them concurrently (the
+    // single-item path in metadata_guard.rs already does this with
+    // tokio::join!); sequential calls doubled the per-query latency for
+    // every item in the run.
+    let (tmdb, omdb) = tokio::join!(
+        async {
+            match provider_keys.get("tmdb") {
+                Some(key) => fetch_tmdb_metadata(client, key, query).await,
+                None => Ok(None),
+            }
+        },
+        async {
+            match provider_keys.get("omdb") {
+                Some(key) => fetch_omdb_metadata(client, key, query).await,
+                None => Ok(None),
+            }
+        },
+    );
+    for (name, result) in [("tmdb", tmdb), ("omdb", omdb)] {
+        match result {
             Ok(Some(result)) => matches.push(result),
             Ok(None) => {}
-            Err(err) => provider_errors.push(format!("tmdb/{query}: {err}")),
-        }
-    }
-    if let Some(key) = provider_keys.get("omdb") {
-        match fetch_omdb_metadata(client, key, query).await {
-            Ok(Some(result)) => matches.push(result),
-            Ok(None) => {}
-            Err(err) => provider_errors.push(format!("omdb/{query}: {err}")),
+            Err(err) => provider_errors.push(format!("{name}/{query}: {err}")),
         }
     }
 }
@@ -1397,9 +1464,7 @@ fn looks_like_timestamp_only(value: &str) -> bool {
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric())
         .collect::<String>();
-    Regex::new(r"^\d{8,14}$")
-        .expect("timestamp regex should compile")
-        .is_match(&compact)
+    timestamp_regex().is_match(&compact)
 }
 
 fn is_low_quality_title(value: &str) -> bool {
@@ -1408,9 +1473,7 @@ fn is_low_quality_title(value: &str) -> bool {
         || trimmed.eq_ignore_ascii_case("unknown")
         || looks_like_timestamp_only(trimmed)
         || trimmed.contains('_')
-        || Regex::new(r"(?i)\b(480p|720p|1080p|2160p|x264|x265|webrip|bluray)\b")
-            .expect("quality marker regex should compile")
-            .is_match(trimmed)
+        || quality_marker_regex().is_match(trimmed)
 }
 
 fn clean_title_for_display(value: &str) -> Option<String> {
@@ -1466,12 +1529,9 @@ fn strong_title_match(left: &str, right: &str) -> bool {
 }
 
 fn canonical_title(value: &str) -> String {
-    let without_release_tokens = Regex::new(
-        r"(?i)\b(480p|576p|720p|1080p|1440p|2160p|4k|8k|x264|x265|h264|h265|hevc|avc|aac|ac3|dts|web\s?dl|webrip|bluray|brrip|dvdrip|hdrip|proper|repack|extended|remux|group)\b",
-    )
-    .expect("release token regex should compile")
-    .replace_all(value, " ")
-    .to_string();
+    let without_release_tokens = canonical_release_token_regex()
+        .replace_all(value, " ")
+        .to_string();
 
     without_release_tokens
         .chars()

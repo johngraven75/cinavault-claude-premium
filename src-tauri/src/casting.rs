@@ -270,20 +270,25 @@ fn reachable(device: &CastingDevice) -> bool {
 
 #[tauri::command]
 pub async fn discover_casting_devices() -> Result<Vec<CastingDevice>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let mut devices = discover_ssdp();
-        devices.extend(mdns_query("_googlecast._tcp.local."));
-        devices.extend(mdns_query("_airplay._tcp.local."));
-        let mut unique = HashMap::new();
-        for device in devices {
-            unique.insert(device.id.clone(), device);
-        }
-        let mut values: Vec<_> = unique.into_values().collect();
-        values.sort_by(|left, right| left.name.cmp(&right.name));
-        values
-    })
-    .await
-    .map_err(|error| error.to_string())
+    // The three sweeps are independent blocking socket scans (SSDP ~1.2 s,
+    // mDNS Chromecast ~0.9 s, mDNS AirPlay ~0.9 s). They used to run back to
+    // back, so opening the Cast tab always paid ~3 s before any device
+    // appeared; run them concurrently and discovery costs the slowest leg.
+    let (ssdp, googlecast, airplay) = tokio::join!(
+        tauri::async_runtime::spawn_blocking(discover_ssdp),
+        tauri::async_runtime::spawn_blocking(|| mdns_query("_googlecast._tcp.local.")),
+        tauri::async_runtime::spawn_blocking(|| mdns_query("_airplay._tcp.local.")),
+    );
+    let mut devices = ssdp.map_err(|error| error.to_string())?;
+    devices.extend(googlecast.map_err(|error| error.to_string())?);
+    devices.extend(airplay.map_err(|error| error.to_string())?);
+    let mut unique = HashMap::new();
+    for device in devices {
+        unique.insert(device.id.clone(), device);
+    }
+    let mut values: Vec<_> = unique.into_values().collect();
+    values.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(values)
 }
 
 #[tauri::command]

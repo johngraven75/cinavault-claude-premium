@@ -50,6 +50,10 @@ import {
 } from "lucide-react";
 import { IS_STORE_SAFE } from "../../config/edition";
 import { loadUnifiedLibrary } from "../../services/unifiedLibrary";
+import {
+  clearPosterDataUrlCache,
+  getPosterDataUrl,
+} from "../../utils/posterDataUrlCache";
 import { CopiesList, CopyCountBadge } from "../library/UnifiedCopies";
 import type { MediaCopyInfo } from "../../store/appStore";
 
@@ -120,7 +124,9 @@ function MediaPosterImage({
       return () => { active = false; };
     }
     setImageSrc(undefined);
-    void invoke<string>("get_poster_data_url", { path })
+    // Cached + de-duplicated: without this, every grid remount (tab switch,
+    // filter, search) re-issued one IPC + base64 round trip per poster.
+    void getPosterDataUrl(path)
       .then((value) => { if (active) setImageSrc(value); })
       .catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
@@ -248,6 +254,9 @@ export default function HomeTab(): JSX.Element {
     setLoading(true);
     setAutoLoadingLibrary(false);
     setLibraryLoadError(null);
+    // Posters may have been re-enriched since the last load; drop the
+    // cached data URLs so the grid re-resolves fresh artwork.
+    clearPosterDataUrlCache();
 
     try {
       // Unified library first (one card per work, duplicates folded into
@@ -391,12 +400,52 @@ export default function HomeTab(): JSX.Element {
   }, [activeShelf, displayableMediaItems, searchQuery, titleInitialFilter, typeFilter]);
 
   const heroItem = selectedMedia || filteredItems[0] || null;
-  const heroImageSrc = heroItem
-    ? resolveMediaImageSrc(heroItem.backdrop_path || heroItem.poster_path)
+  const heroRawSrc = heroItem
+    ? heroItem.backdrop_path || heroItem.poster_path
     : undefined;
-  const watchtimeHours = calculateWatchtimeHours(displayableMediaItems);
-  const verifiedCount = filteredItems.filter((item) => item.verified).length;
-  const movieCount = filteredItems.filter((item) => item.media_type === "movie").length;
+  // The hero used to resolve local posters with convertFileSrc, which only
+  // serves paths under the asset-protocol scope ($APPDATA/artwork). Sidecar
+  // posters living next to the video file silently rendered as a blank hero.
+  // Resolve local hero art through the same cached data-URL path as the
+  // cards; remote/data/asset URLs still pass through untouched.
+  const [heroImageSrc, setHeroImageSrc] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    let active = true;
+    if (!heroRawSrc) {
+      setHeroImageSrc(undefined);
+      return () => {
+        active = false;
+      };
+    }
+    if (/^(https?:|data:|asset:)/i.test(heroRawSrc)) {
+      setHeroImageSrc(heroRawSrc);
+      return () => {
+        active = false;
+      };
+    }
+    setHeroImageSrc(undefined);
+    void getPosterDataUrl(heroRawSrc)
+      .then((value) => {
+        if (active) setHeroImageSrc(value);
+      })
+      .catch(() => {
+        if (active) setHeroImageSrc(undefined);
+      });
+    return () => {
+      active = false;
+    };
+  }, [heroRawSrc]);
+  // These three scans used to re-run on every render — including every
+  // search keystroke — over the whole loaded library. Memoize them.
+  const libraryStats = useMemo(
+    () => ({
+      watchtimeHours: calculateWatchtimeHours(displayableMediaItems),
+      verifiedCount: filteredItems.filter((item) => item.verified).length,
+      movieCount: filteredItems.filter((item) => item.media_type === "movie").length,
+    }),
+    [displayableMediaItems, filteredItems],
+  );
+  const { watchtimeHours, verifiedCount, movieCount } = libraryStats;
   const inventoryLabel = authoritativeCount === null ? "Unavailable" : authoritativeCount.toLocaleString();
 
   const handlePlay = async (item: MediaItem) => {
