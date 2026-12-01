@@ -70,7 +70,7 @@ pub(crate) fn resolve_stored_provider_key(provider: &str, stored: &str) -> Resul
 }
 
 fn clean_local_metadata_title(query: &str) -> String {
-    let normalized = query.replace('_', " ").replace('.', " ").replace('-', " ");
+    let normalized = query.replace(['_', '.', '-'], " ");
     let noise = [
         "2160p", "1080p", "720p", "480p", "4k", "uhd", "hd", "x264", "x265", "h264", "h265",
         "hevc", "webdl", "webrip", "bluray", "brrip", "dvdrip", "aac", "ddp", "mp4", "mkv", "avi",
@@ -178,6 +178,7 @@ async fn fetch_porn_site_nuxt_results(
     }))
 }
 
+#[allow(dead_code)] // Retained: provider-chain helper; the live path goes through the paywall/guard wrappers.
 fn result_string(result: &serde_json::Value, key: &str) -> Option<String> {
     result
         .get(key)
@@ -187,6 +188,7 @@ fn result_string(result: &serde_json::Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+#[allow(dead_code)] // Retained: provider-chain helper; the live path goes through the paywall/guard wrappers.
 fn append_provider_error(response: &mut serde_json::Value, error: String) {
     if let Some(object) = response.as_object_mut() {
         let errors = object
@@ -259,6 +261,7 @@ pub async fn search_metadata(
     fetch_metadata(provider, query, api_key).await
 }
 
+#[allow(dead_code)] // Retained: provider-chain helper; the live path goes through the paywall/guard wrappers.
 #[tauri::command]
 pub async fn check_media_item_metadata(
     state: State<'_, AppState>,

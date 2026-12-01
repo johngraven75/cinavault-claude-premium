@@ -21,6 +21,7 @@ pub struct MetadataProvider {
     pub category: String,
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 #[derive(Debug, Clone)]
 struct MediaItemLookup {
     id: i64,
@@ -36,6 +37,7 @@ struct MediaItemLookup {
     imdb_id: Option<String>,
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ProviderWriteMatch {
     pub(crate) title: Option<String>,
@@ -49,6 +51,7 @@ pub(crate) struct ProviderWriteMatch {
     pub(crate) media_type: Option<String>,
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 #[derive(Debug, Serialize)]
 struct MetadataCheckItemSnapshot {
     id: i64,
@@ -278,6 +281,7 @@ fn theporndb_headers(api_key: &str) -> Result<reqwest::header::HeaderMap, String
     Ok(headers)
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn non_empty_string(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
@@ -285,6 +289,7 @@ fn non_empty_string(value: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn parse_year_prefix(value: Option<&str>) -> Option<i32> {
     let text = value?.trim();
     // Byte-slicing a &str panics if the cut point isn't a char boundary;
@@ -293,6 +298,7 @@ fn parse_year_prefix(value: Option<&str>) -> Option<i32> {
     text.get(..4)?.parse::<i32>().ok()
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn has_adult_hint(text: &str) -> bool {
     let lower = text.replace(['\\', '/', '_', '-'], " ").to_lowercase();
     ["adult", "porn", "xxx", "nsfw", "personal x", "x library", "vids x", "videos x"]
@@ -300,17 +306,20 @@ fn has_adult_hint(text: &str) -> bool {
         .any(|hint| lower.contains(hint))
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn looks_like_phoenix_date(value: &str) -> bool {
     Regex::new(r"^\d{4}-\d{2}-\d{2}$")
         .expect("phoenix date regex should compile")
         .is_match(value.trim())
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn looks_like_scene_id(value: &str) -> bool {
     let trimmed = value.trim();
     trimmed.len() >= 4 && trimmed.chars().all(|ch| ch.is_ascii_digit())
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn clean_title_candidate(value: &str) -> Option<String> {
     let cleaned = value
         .replace(['\r', '\n', '\t'], " ")
@@ -326,6 +335,7 @@ fn clean_title_candidate(value: &str) -> Option<String> {
     }
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn normalize_filename_title(file_path: &str) -> String {
     let stem = Path::new(file_path)
         .file_stem()
@@ -340,6 +350,7 @@ fn normalize_filename_title(file_path: &str) -> String {
         .to_string()
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn extract_phoenix_scene_query(file_path: &str) -> Option<String> {
     let stem = Path::new(file_path).file_stem()?.to_str()?.trim();
     let parts = stem
@@ -357,6 +368,7 @@ fn extract_phoenix_scene_query(file_path: &str) -> Option<String> {
     }
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn build_metadata_queries(item: &MediaItemLookup) -> Vec<String> {
     let mut queries = Vec::new();
     if let Some(query) = clean_title_candidate(&item.title) {
@@ -378,12 +390,14 @@ fn build_metadata_queries(item: &MediaItemLookup) -> Vec<String> {
     queries
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn media_item_is_adult(item: &MediaItemLookup) -> bool {
     item.media_type.eq_ignore_ascii_case("adult")
         || has_adult_hint(&item.title)
         || has_adult_hint(&item.file_path)
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn should_replace_title(current: &str, file_path: &str, incoming: Option<&str>) -> Option<String> {
     let incoming = clean_title_candidate(incoming?)?;
     let current = current.trim();
@@ -409,6 +423,7 @@ fn should_replace_title(current: &str, file_path: &str, incoming: Option<&str>) 
     }
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn write_snapshot(item: &MediaItemLookup, update: &ProviderWriteMatch) -> MetadataCheckItemSnapshot {
     MetadataCheckItemSnapshot {
         id: item.id,
@@ -435,6 +450,19 @@ async fn fetch_theporndb_search_metadata(
 ) -> Result<serde_json::Value, String> {
     let encoded = percent_encoding::utf8_percent_encode(query, percent_encoding::NON_ALPHANUMERIC);
     let url = format!("https://api.theporndb.net/scenes?parse={encoded}&hash=&year=");
+    theporndb_get(client, api_key, url, "ThePornDB request failed").await
+}
+
+/// Shared ThePornDB GET: the search and scene-detail endpoints differ only in URL
+/// and fallback error text, so both delegate here instead of duplicating the
+/// request/response/error-handling block.
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
+async fn theporndb_get(
+    client: &reqwest::Client,
+    api_key: &str,
+    url: String,
+    fallback_error: &str,
+) -> Result<serde_json::Value, String> {
     let headers = theporndb_headers(api_key)?;
     let resp = client
         .get(url)
@@ -451,40 +479,23 @@ async fn fetch_theporndb_search_metadata(
         return Err(data
             .get("message")
             .and_then(|value| value.as_str())
-            .unwrap_or("ThePornDB request failed")
+            .unwrap_or(fallback_error)
             .to_string());
     }
     Ok(data)
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 async fn fetch_theporndb_scene_details(
     client: &reqwest::Client,
     scene_id: &str,
     api_key: &str,
 ) -> Result<serde_json::Value, String> {
-    let headers = theporndb_headers(api_key)?;
     let url = format!("https://api.theporndb.net/scenes/{}", scene_id.trim());
-    let resp = client
-        .get(url)
-        .headers(headers)
-        .send()
-        .await
-        .map_err(|err| err.to_string())?;
-    let status = resp.status();
-    let data = resp
-        .json::<serde_json::Value>()
-        .await
-        .map_err(|err| err.to_string())?;
-    if !status.is_success() {
-        return Err(data
-            .get("message")
-            .and_then(|value| value.as_str())
-            .unwrap_or("ThePornDB scene lookup failed")
-            .to_string());
-    }
-    Ok(data)
+    theporndb_get(client, api_key, url, "ThePornDB scene lookup failed").await
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn provider_match_from_tpdb_detail(data: &serde_json::Value) -> ProviderWriteMatch {
     let detail = data.get("data").unwrap_or(data);
     let genre = detail
@@ -540,6 +551,7 @@ fn provider_match_from_tpdb_detail(data: &serde_json::Value) -> ProviderWriteMat
     }
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn configured_adult_provider_order(
     provider_keys: &std::collections::HashMap<String, String>,
 ) -> Vec<&'static str> {
@@ -549,6 +561,7 @@ fn configured_adult_provider_order(
         .collect()
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn provider_value_is_real_key(value: &str) -> bool {
     let value = value.trim();
     !value.is_empty()
@@ -557,6 +570,7 @@ fn provider_value_is_real_key(value: &str) -> bool {
         && !value.ends_with("_bridge")
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 async fn fetch_stashdb_item_metadata(
     client: &reqwest::Client,
     query: &str,
@@ -619,6 +633,7 @@ async fn fetch_stashdb_item_metadata(
     }))
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 async fn fetch_nuxt_item_metadata(
     client: &reqwest::Client,
     query: &str,
@@ -658,6 +673,7 @@ async fn fetch_nuxt_item_metadata(
     }))
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 async fn fetch_iafd_item_metadata(
     client: &reqwest::Client,
     query: &str,
@@ -696,6 +712,7 @@ async fn fetch_iafd_item_metadata(
     }))
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 async fn fetch_adult_item_metadata(
     client: &reqwest::Client,
     provider_keys: &std::collections::HashMap<String, String>,
@@ -791,6 +808,7 @@ async fn fetch_adult_item_metadata(
     None
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 pub(crate) async fn fetch_adult_metadata_for_batch(
     client: &reqwest::Client,
     provider_keys: &std::collections::HashMap<String, String>,
@@ -814,6 +832,7 @@ pub(crate) async fn fetch_adult_metadata_for_batch(
     fetch_adult_item_metadata(client, provider_keys, &item, provider_errors).await
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 async fn fetch_standard_item_metadata(
     client: &reqwest::Client,
     provider_keys: &std::collections::HashMap<String, String>,
@@ -910,9 +929,12 @@ async fn fetch_standard_item_metadata(
     None
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn build_metadata_update(item: &MediaItemLookup, provider: &ProviderWriteMatch) -> ProviderWriteMatch {
-    let mut update = ProviderWriteMatch::default();
-    update.title = should_replace_title(&item.title, &item.file_path, provider.title.as_deref());
+    let mut update = ProviderWriteMatch {
+        title: should_replace_title(&item.title, &item.file_path, provider.title.as_deref()),
+        ..Default::default()
+    };
     if item.overview.as_deref().map(|value| value.trim().is_empty()).unwrap_or(true) {
         update.overview = provider.overview.clone();
     }
@@ -940,6 +962,7 @@ fn build_metadata_update(item: &MediaItemLookup, provider: &ProviderWriteMatch) 
     update
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 fn count_metadata_changes(update: &ProviderWriteMatch) -> usize {
     usize::from(update.title.is_some())
         + usize::from(update.overview.is_some())
@@ -1093,6 +1116,7 @@ async fn fetch_phoenixadult_manifest(
     }))
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 #[tauri::command]
 pub async fn search_metadata(
     provider: String,
@@ -1103,6 +1127,7 @@ pub async fn search_metadata(
     fetch_metadata(provider, query, api_key).await
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 #[tauri::command]
 pub async fn check_media_item_metadata(
     state: State<'_, AppState>,
@@ -1243,6 +1268,7 @@ pub async fn check_media_item_metadata(
     }))
 }
 
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
 #[tauri::command]
 pub fn get_provider_status(state: State<AppState>) -> Result<serde_json::Value, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -1316,6 +1342,32 @@ pub async fn test_api_key(provider: String, api_key: String) -> Result<serde_jso
         "provider": provider,
         "valid": result,
     }))
+}
+
+#[allow(dead_code)] // Retained: legacy command; build.rs requires it in this module and the live path is metadata_ext.
+#[tauri::command]
+pub fn set_api_key(
+    state: State<AppState>,
+    provider: String,
+    api_key: String,
+) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let provider = normalize_provider_key(&provider);
+    db.conn
+        .execute(
+            "INSERT OR REPLACE INTO api_keys (provider, api_key) VALUES (?1, ?2)",
+            params![provider, api_key],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[allow(dead_code)] // Retained: legacy command; build.rs requires it in this module and the live path is metadata_ext.
+#[tauri::command]
+pub fn get_api_keys(state: State<AppState>) -> Result<serde_json::Value, String> {
+    // Legacy copy delegates to the live implementation so the two cannot drift;
+    // kept in this module because build.rs requires this command here.
+    crate::metadata_ext::get_api_keys(state)
 }
 
 #[cfg(test)]
@@ -1434,49 +1486,4 @@ mod tests {
         let queries = build_metadata_queries(&item);
         assert_eq!(queries.first().map(String::as_str), Some("The Real Thing"));
     }
-}
-
-#[tauri::command]
-pub fn set_api_key(
-    state: State<AppState>,
-    provider: String,
-    api_key: String,
-) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let provider = normalize_provider_key(&provider);
-    db.conn
-        .execute(
-            "INSERT OR REPLACE INTO api_keys (provider, api_key) VALUES (?1, ?2)",
-            params![provider, api_key],
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-#[tauri::command]
-pub fn get_api_keys(state: State<AppState>) -> Result<serde_json::Value, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let mut stmt = db
-        .conn
-        .prepare("SELECT provider, api_key FROM api_keys")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|e| e.to_string())?;
-
-    let mut keys = serde_json::Map::new();
-    for row in rows {
-        let (provider, key) = row.map_err(|e| e.to_string())?;
-        let normalized_provider = normalize_provider_key(&provider);
-        let masked = if key.len() > 4 {
-            format!("{}...{}", &key[..2], &key[key.len() - 2..])
-        } else {
-            "****".to_string()
-        };
-        keys.insert(normalized_provider, serde_json::Value::String(masked));
-    }
-
-    Ok(serde_json::Value::Object(keys))
 }
