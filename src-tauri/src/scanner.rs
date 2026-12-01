@@ -4,7 +4,6 @@ use crate::library_artifacts::{
     is_generated_chapter_image_path, is_sidecar_artwork_image, sidecar_poster_path_for_video,
 };
 use crate::AppState;
-use rusqlite::OptionalExtension;
 use std::collections::{BTreeSet, HashSet};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -398,30 +397,11 @@ fn scan_directory(
         }
         SCAN_CURRENT.store(index as u64 + 1, Ordering::Relaxed);
 
-        let sidecar = sidecar_poster_path_for_video(Path::new(file_path))
+        // The upsert below preserves an existing non-empty poster_path in
+        // SQL (see upsert_scanned_media_item_data's CASE), so do not SELECT
+        // it first: that was a second DB lock + query for every single file.
+        let poster_path = sidecar_poster_path_for_video(Path::new(file_path))
             .map(|path| path.to_string_lossy().to_string());
-        let existing = {
-            let db = state.db.lock().map_err(|error| error.to_string())?;
-            db.conn
-                .query_row(
-                    "SELECT poster_path FROM media_items WHERE file_path = ?1",
-                    rusqlite::params![file_path],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .optional()
-                .map_err(|error| error.to_string())?
-                .flatten()
-        };
-        let poster_path = if existing
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .is_some()
-        {
-            None
-        } else {
-            sidecar
-        };
 
         let item = MediaItem {
             id: None,

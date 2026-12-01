@@ -411,24 +411,50 @@ fn episode_suffix(normalized: &NormalizedTitle) -> String {
     }
 }
 
-fn title_key(item: &MediaItem) -> String {
+/// Identity key of a single copy (before cross-copy grouping).
+///
+/// The title is normalized once here and the group/title/id keys are all
+/// derived from that one normalization. `group_items` used to call
+/// `strong_key` / `title_key` / `id_keys` separately, and each of those
+/// re-ran `item_title` (up to three `normalize_title` passes per copy) —
+/// for a library of N copies that was ~3N full title normalizations on
+/// every unified-library load, which fetches the whole library at once.
+struct ItemIdentity {
+    title_key: String,
+    tmdb_key: Option<String>,
+    imdb_key: Option<String>,
+}
+
+fn item_identity(item: &MediaItem) -> ItemIdentity {
     let normalized = item_title(item);
     let group = item_group(item, &normalized);
-    let year = item
-        .year
+    let mut title_key = build_title_key(&normalized, &group, item.year);
+    if title_key.is_empty() {
+        // Nothing to identify the work by: keep the copy on its own.
+        title_key = format!("path:{}", item.file_path);
+    }
+    let (tmdb_key, imdb_key) = build_id_keys(item, &normalized, &group);
+    ItemIdentity {
+        title_key,
+        tmdb_key,
+        imdb_key,
+    }
+}
+
+fn build_title_key(normalized: &NormalizedTitle, group: &str, year: Option<i32>) -> String {
+    let year = year
         .or(normalized.year)
         .map(|year| year.to_string())
         .unwrap_or_default();
     if normalized.title.is_empty() {
-        // Nothing to identify the work by: keep the copy on its own.
-        return format!("path:{}", item.file_path);
+        return String::new();
     }
     if group == "episode" {
         format!(
             "title:{}|{}|episode:{}",
             normalized.title,
             year,
-            episode_suffix(&normalized)
+            episode_suffix(normalized)
         )
     } else {
         format!("title:{}|{}|{}", normalized.title, year, group)
@@ -438,10 +464,13 @@ fn title_key(item: &MediaItem) -> String {
 /// Provider-id keys (TMDb, IMDb) of one copy. Episodes append their
 /// season/episode because scanners often store the show's id on every episode;
 /// an episode without a known number gets no id key at all.
-fn id_keys(item: &MediaItem) -> (Option<String>, Option<String>) {
-    let normalized = item_title(item);
-    let suffix = if item_group(item, &normalized) == "episode" {
-        let suffix = episode_suffix(&normalized);
+fn build_id_keys(
+    item: &MediaItem,
+    normalized: &NormalizedTitle,
+    group: &str,
+) -> (Option<String>, Option<String>) {
+    let suffix = if group == "episode" {
+        let suffix = episode_suffix(normalized);
         if suffix.is_empty() {
             return (None, None);
         }
@@ -455,9 +484,13 @@ fn id_keys(item: &MediaItem) -> (Option<String>, Option<String>) {
     (key("tmdb", &item.tmdb_id), key("imdb", &item.imdb_id))
 }
 
+fn title_key(item: &MediaItem) -> String {
+    item_identity(item).title_key
+}
+
 fn strong_key(item: &MediaItem) -> Option<String> {
-    let (tmdb, imdb) = id_keys(item);
-    tmdb.or(imdb)
+    let identity = item_identity(item);
+    identity.tmdb_key.or(identity.imdb_key)
 }
 
 /// Identity key of a single copy (before cross-copy grouping).
@@ -650,11 +683,26 @@ fn yearless_title_key(key: &str) -> Option<String> {
 /// one such work exists, otherwise they group by title key among themselves.
 pub fn group_items(items: Vec<MediaItem>) -> Vec<UnifiedEntry> {
     let count = items.len();
-    let strong: Vec<Option<String>> = items.iter().map(strong_key).collect();
-    let titles: Vec<String> = items.iter().map(title_key).collect();
-    let ids: Vec<(Option<String>, Option<String>)> = items.iter().map(id_keys).collect();
-    let tmdb: Vec<Option<String>> = ids.iter().map(|(tmdb, _)| tmdb.clone()).collect();
-    let imdb: Vec<Option<String>> = ids.iter().map(|(_, imdb)| imdb.clone()).collect();
+    // One normalization pass per copy: the three key vectors below used to
+    // be computed by three separate `.map` passes (`strong_key`, `title_key`,
+    // `id_keys`), each re-normalizing the title from scratch.
+    let identities: Vec<ItemIdentity> = items.iter().map(item_identity).collect();
+    let strong: Vec<Option<String>> = identities
+        .iter()
+        .map(|identity| identity.tmdb_key.clone().or(identity.imdb_key.clone()))
+        .collect();
+    let titles: Vec<String> = identities
+        .iter()
+        .map(|identity| identity.title_key.clone())
+        .collect();
+    let tmdb: Vec<Option<String>> = identities
+        .iter()
+        .map(|identity| identity.tmdb_key.clone())
+        .collect();
+    let imdb: Vec<Option<String>> = identities
+        .iter()
+        .map(|identity| identity.imdb_key.clone())
+        .collect();
     let mut sets = DisjointSet::new(tmdb.clone(), imdb.clone());
 
     let mut first_by_key: HashMap<&str, usize> = HashMap::new();

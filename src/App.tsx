@@ -3,8 +3,8 @@ import "./styles/poster-card-standard.css";
 import "./styles/media-row-poster-final-fix.css";
 import "./styles/media-card-hard-fix.css";
 import "./styles/media-card-final-standard.css";
-import { useCallback, useEffect, useMemo, useRef } from "react";
-import type { FC, JSX, WheelEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, lazy, Suspense } from "react";
+import type { FC, JSX, LazyExoticComponent, WheelEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
@@ -16,23 +16,27 @@ import Sidebar from "./components/Sidebar";
 import Header from "./components/Header";
 import ExperienceBackdrop from "./components/experience/ExperienceBackdrop";
 import HomeTab from "./components/tabs/HomeTab";
-import MediaSourcesTab from "./components/tabs/MediaSourcesTab";
-import DownloadsTab from "./components/tabs/DownloadsTab";
-import LiveTVTab from "./components/tabs/LiveTVTab";
-import CastingTab from "./components/tabs/CastingTab";
-import ServerTab from "./components/tabs/ServerTab";
-import SecurityTab from "./components/tabs/SecurityTab";
-import RemoteAccessTab from "./components/tabs/RemoteAccessTab";
-import AdvancedTab from "./components/tabs/AdvancedTab";
-import CloudNASTab from "./components/tabs/CloudNASTab";
-import PluginsTab from "./components/tabs/PluginsTab";
-import AIDiagnosticsTab from "./components/tabs/AIDiagnosticsTab";
-import HFModelsTab from "./components/tabs/HFModelsTab";
-import SettingsTab from "./components/tabs/SettingsTab";
-import AccountTab from "./components/tabs/AccountTab";
+// Every other tab is code-split: the startup bundle used to include all
+// fifteen tabs (plus their heavy imports) before first paint, even though
+// the user only ever sees Home first. These load on demand when the tab
+// opens; Home stays eager so first paint is unchanged.
+const MediaSourcesTab = lazy(() => import("./components/tabs/MediaSourcesTab"));
+const DownloadsTab = lazy(() => import("./components/tabs/DownloadsTab"));
+const LiveTVTab = lazy(() => import("./components/tabs/LiveTVTab"));
+const CastingTab = lazy(() => import("./components/tabs/CastingTab"));
+const ServerTab = lazy(() => import("./components/tabs/ServerTab"));
+const SecurityTab = lazy(() => import("./components/tabs/SecurityTab"));
+const RemoteAccessTab = lazy(() => import("./components/tabs/RemoteAccessTab"));
+const AdvancedTab = lazy(() => import("./components/tabs/AdvancedTab"));
+const CloudNASTab = lazy(() => import("./components/tabs/CloudNASTab"));
+const PluginsTab = lazy(() => import("./components/tabs/PluginsTab"));
+const AIDiagnosticsTab = lazy(() => import("./components/tabs/AIDiagnosticsTab"));
+const HFModelsTab = lazy(() => import("./components/tabs/HFModelsTab"));
+const SettingsTab = lazy(() => import("./components/tabs/SettingsTab"));
+const AccountTab = lazy(() => import("./components/tabs/AccountTab"));
 import FirstRunSetup from "./components/setup/FirstRunSetup";
 import PaywallHost from "./components/paywall/PaywallHost";
-import { StatusBeacon } from "./components/holo/CinematicLoaders";
+import { HoloSkeletonCard, StatusBeacon } from "./components/holo/CinematicLoaders";
 import { pluginEngine } from "./data/pluginAdapter";
 import {
   getWheelDeltaPixels,
@@ -48,7 +52,9 @@ import {
   initializePermanentMediaPluginsAtStartup,
 } from "./services/startupMediaPluginService";
 
-const TAB_COMPONENTS: Record<TabId, FC> = {
+type TabComponent = FC | LazyExoticComponent<FC>;
+
+const TAB_COMPONENTS: Record<TabId, TabComponent> = {
   home: HomeTab,
   sources: MediaSourcesTab,
   downloads: DownloadsTab,
@@ -254,8 +260,23 @@ async function saveAllSettingsToBackend(
   } catch (error) {
     console.warn("Local settings backup failed:", error);
   }
-  for (const [key, value] of Object.entries(state)) {
-    await invoke("set_setting", { key, value });
+  // Was: one `await invoke("set_setting")` per key, in series — ~40 IPC
+  // round trips on every debounced save, each holding the backend settings
+  // lock in turn. The keys are independent, so issue them concurrently and
+  // surface a failure if any of them is rejected (previously the first
+  // rejection aborted the save and the caller reported it).
+  const results = await Promise.allSettled(
+    Object.entries(state).map(([key, value]) =>
+      invoke("set_setting", { key, value }),
+    ),
+  );
+  const failed = results.filter(
+    (result): result is PromiseRejectedResult => result.status === "rejected",
+  );
+  if (failed.length > 0) {
+    throw new Error(
+      `Failed to save ${failed.length} setting(s): ${String(failed[0].reason)}`,
+    );
   }
 }
 
@@ -311,8 +332,10 @@ export default function App(): JSX.Element {
 
     const initializeApplication = async () => {
       try {
-        restorePersistedState(readLocalPersistedState());
+        // Parse local state once and reuse it: the old code parsed the same
+        // localStorage blob twice (once to restore, once to merge).
         const localState = readLocalPersistedState();
+        restorePersistedState(localState);
         let persistedState = localState;
         try {
           const backendState =
@@ -547,11 +570,25 @@ export default function App(): JSX.Element {
                 style={{ transformPerspective: 1200 }}
               >
                 <span className="holo-route-veil" aria-hidden="true" />
-                {CurrentTabComponent ? (
-                  <CurrentTabComponent />
-                ) : (
-                  <div>Tab not found</div>
-                )}
+                <Suspense
+                  fallback={
+                    <div
+                      className="holo-grid"
+                      role="status"
+                      aria-label="Loading tab"
+                    >
+                      {Array.from({ length: 8 }).map((_, index) => (
+                        <HoloSkeletonCard key={index} index={index} />
+                      ))}
+                    </div>
+                  }
+                >
+                  {CurrentTabComponent ? (
+                    <CurrentTabComponent />
+                  ) : (
+                    <div>Tab not found</div>
+                  )}
+                </Suspense>
               </motion.section>
             </AnimatePresence>
           </div>

@@ -30,6 +30,7 @@ import { useAppStore, type MediaItem } from "../../store/appStore";
 import "../../styles/kodi-skin.css";
 import { IS_STORE_SAFE } from "../../config/edition";
 import { loadUnifiedLibrary } from "../../services/unifiedLibrary";
+import { getPosterDataUrl } from "../../utils/posterDataUrlCache";
 import { CopiesList, CopyCountBadge } from "../library/UnifiedCopies";
 
 // ─── helpers ──────────────────────────────────────────────────────────────
@@ -68,7 +69,9 @@ function KodiPosterImage({
       return () => { active = false; };
     }
     setSrc(undefined);
-    void invoke<string>("get_poster_data_url", { path })
+    // Cached + de-duplicated (see posterDataUrlCache): the Kodi layout
+    // remounts its poster wall on every theme/home re-entry.
+    void getPosterDataUrl(path)
       .then((value) => { if (active) setSrc(value); })
       .catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
