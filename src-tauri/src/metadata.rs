@@ -450,6 +450,19 @@ async fn fetch_theporndb_search_metadata(
 ) -> Result<serde_json::Value, String> {
     let encoded = percent_encoding::utf8_percent_encode(query, percent_encoding::NON_ALPHANUMERIC);
     let url = format!("https://api.theporndb.net/scenes?parse={encoded}&hash=&year=");
+    theporndb_get(client, api_key, url, "ThePornDB request failed").await
+}
+
+/// Shared ThePornDB GET: the search and scene-detail endpoints differ only in URL
+/// and fallback error text, so both delegate here instead of duplicating the
+/// request/response/error-handling block.
+#[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
+async fn theporndb_get(
+    client: &reqwest::Client,
+    api_key: &str,
+    url: String,
+    fallback_error: &str,
+) -> Result<serde_json::Value, String> {
     let headers = theporndb_headers(api_key)?;
     let resp = client
         .get(url)
@@ -466,7 +479,7 @@ async fn fetch_theporndb_search_metadata(
         return Err(data
             .get("message")
             .and_then(|value| value.as_str())
-            .unwrap_or("ThePornDB request failed")
+            .unwrap_or(fallback_error)
             .to_string());
     }
     Ok(data)
@@ -478,27 +491,8 @@ async fn fetch_theporndb_scene_details(
     scene_id: &str,
     api_key: &str,
 ) -> Result<serde_json::Value, String> {
-    let headers = theporndb_headers(api_key)?;
     let url = format!("https://api.theporndb.net/scenes/{}", scene_id.trim());
-    let resp = client
-        .get(url)
-        .headers(headers)
-        .send()
-        .await
-        .map_err(|err| err.to_string())?;
-    let status = resp.status();
-    let data = resp
-        .json::<serde_json::Value>()
-        .await
-        .map_err(|err| err.to_string())?;
-    if !status.is_success() {
-        return Err(data
-            .get("message")
-            .and_then(|value| value.as_str())
-            .unwrap_or("ThePornDB scene lookup failed")
-            .to_string());
-    }
-    Ok(data)
+    theporndb_get(client, api_key, url, "ThePornDB scene lookup failed").await
 }
 
 #[allow(dead_code)] // Retained: legacy provider implementation; the live path is metadata_ext/metadata_paywall.
@@ -1371,30 +1365,9 @@ pub fn set_api_key(
 #[allow(dead_code)] // Retained: legacy command; build.rs requires it in this module and the live path is metadata_ext.
 #[tauri::command]
 pub fn get_api_keys(state: State<AppState>) -> Result<serde_json::Value, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let mut stmt = db
-        .conn
-        .prepare("SELECT provider, api_key FROM api_keys")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|e| e.to_string())?;
-
-    let mut keys = serde_json::Map::new();
-    for row in rows {
-        let (provider, key) = row.map_err(|e| e.to_string())?;
-        let normalized_provider = normalize_provider_key(&provider);
-        let masked = if key.len() > 4 {
-            format!("{}...{}", &key[..2], &key[key.len() - 2..])
-        } else {
-            "****".to_string()
-        };
-        keys.insert(normalized_provider, serde_json::Value::String(masked));
-    }
-
-    Ok(serde_json::Value::Object(keys))
+    // Legacy copy delegates to the live implementation so the two cannot drift;
+    // kept in this module because build.rs requires this command here.
+    crate::metadata_ext::get_api_keys(state)
 }
 
 #[cfg(test)]
@@ -1514,4 +1487,3 @@ mod tests {
         assert_eq!(queries.first().map(String::as_str), Some("The Real Thing"));
     }
 }
-
